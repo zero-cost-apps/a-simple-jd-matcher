@@ -324,7 +324,7 @@ export function JdMatcherClient() {
       })
       .catch(() => undefined);
 
-    // Support bookmarklet pre-fill (?jdUrl=...&jdText=...&jobId=...)
+    // Support bookmarklet pre-fill (?jdUrl=...&jdText=...&jobId=...&source=bookmarklet)
     let prefillText = "";
     let prefillUrl = "";
     let prefillJobId = "";
@@ -333,12 +333,58 @@ export function JdMatcherClient() {
       prefillText = params.get("jdText") || "";
       prefillUrl = params.get("jdUrl") || "";
       prefillJobId = params.get("jobId") || "";
-      if (prefillText || prefillUrl || prefillJobId) {
+      if (prefillText || prefillUrl || prefillJobId || params.has("source")) {
         window.history.replaceState(
           null,
           "",
           window.location.pathname + window.location.hash
         );
+      }
+    } catch {
+      // Ignore
+    }
+
+    // Listen for cross-origin bookmarklet postMessage payload
+    const onWindowMessage = (event: MessageEvent) => {
+      const msg = event.data as {
+        type?: string;
+        jdText?: string;
+        jdUrl?: string;
+        jobId?: string;
+      } | null;
+
+      if (!msg || msg.type !== "JD_MATCHER_PAYLOAD") return;
+
+      try {
+        (event.source as WindowProxy | null)?.postMessage(
+          { type: "JD_MATCHER_ACK" },
+          "*"
+        );
+      } catch {
+        // Ignore
+      }
+
+      const incomingText = typeof msg.jdText === "string" ? msg.jdText.trim() : "";
+      const incomingUrl = typeof msg.jdUrl === "string" ? msg.jdUrl.trim() : "";
+      const incomingJobId = typeof msg.jobId === "string" ? msg.jobId.trim() : "";
+
+      if (incomingText) {
+        setJdInputMode("text");
+        setJdText(incomingText);
+        if (incomingUrl) setJdUrlInput(incomingUrl);
+        if (incomingJobId) setJobIdInput(incomingJobId);
+        setUrlHandoffNote(
+          `Imported JD from ${incomingUrl || "browser tab"} via bookmarklet — click "Match Job Description" to score it.`
+        );
+        navigateTo("matcher");
+      }
+    };
+
+    window.addEventListener("message", onWindowMessage);
+
+    try {
+      if (window.opener) {
+        window.opener.postMessage({ type: "JD_MATCHER_READY" }, "*");
       }
     } catch {
       // Ignore
@@ -384,8 +430,9 @@ export function JdMatcherClient() {
 
     return () => {
       active = false;
+      window.removeEventListener("message", onWindowMessage);
     };
-  }, [loadIsolatedCandidateSession]);
+  }, [loadIsolatedCandidateSession, navigateTo]);
 
   useEffect(() => {
     if (!candidateEmail || historyLoadedForEmail !== candidateEmail) return;

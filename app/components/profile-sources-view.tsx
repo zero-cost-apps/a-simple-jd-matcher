@@ -1,6 +1,11 @@
 "use client";
 
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import {
   PROFILE_FILENAMES,
   type ProfileData,
@@ -33,11 +38,18 @@ interface ProfileSourcesViewProps {
   onGoToMatcher: () => void;
 }
 
+const subscribeNoop = () => () => {};
+
 function splitCsv(raw: string): string[] {
   return raw
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+function useMemoBuildBookmarklet(origin: string): string {
+  const targetOrigin = origin || "http://localhost:3000";
+  return `javascript:(function(){var m=document.querySelector('main,[role="main"],article,.jobs-description,.job-description');var raw=((m&&m.innerText)||document.body.innerText||'').trim();if(!raw){alert('No job text found on this page.');return;}var payload={type:'JD_MATCHER_PAYLOAD',jdUrl:location.href,jobId:(document.title||'').slice(0,80),jdText:raw.slice(0,15000)};var w=window.open('${targetOrigin}/?source=bookmarklet#matcher','_blank');if(!w){alert('Popup blocked! Allow popups for this site to send the JD.');return;}var done=false;function ack(e){if(e.data&&e.data.type==='JD_MATCHER_ACK'){done=true;clearInterval(iv);window.removeEventListener('message',ack);}else if(e.data&&e.data.type==='JD_MATCHER_READY'&&!done){try{w.postMessage(payload,'*');}catch(_){}}}window.addEventListener('message',ack);var tries=0;var iv=setInterval(function(){if(done||w.closed||tries++>40){clearInterval(iv);window.removeEventListener('message',ack);return;}try{w.postMessage(payload,'*');}catch(_){}},250);})();`;
 }
 
 export function ProfileSourcesView({
@@ -107,9 +119,12 @@ export function ProfileSourcesView({
   const [prefsMessage, setPrefsMessage] = useState<string | null>(null);
   const [prefsError, setPrefsError] = useState<string | null>(null);
 
-  const origin =
-    typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
-  const bookmarkletCode = `javascript:(function(){var t=encodeURIComponent((document.body.innerText||'').slice(0,12000));var u=encodeURIComponent(location.href);var j=encodeURIComponent(document.title||'');window.open('${origin}/?jdUrl='+u+'&jobId='+j+'&jdText='+t,'_blank');})();`;
+  const origin = useSyncExternalStore(
+    subscribeNoop,
+    () => window.location.origin,
+    () => ""
+  );
+  const bookmarkletCode = useMemoBuildBookmarklet(origin);
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -583,20 +598,36 @@ export function ProfileSourcesView({
               1-Click Browser Bookmarklet (LinkedIn / Workday / Logged-In JDs)
             </h2>
             <p className="mt-0.5 text-[13px] text-[#625F59] text-pretty dark:text-[#9F9F9C]">
-              Job boards behind logins block automated server fetches. Save this
-              bookmarklet to send any open job page directly to JD Matcher in
-              one click.
+              Drag the button below to your bookmarks bar (or copy the code into a
+              new bookmark&apos;s URL), then click it on any open job posting tab.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleCopy("bookmarklet", bookmarkletCode)}
-            className="rounded-[3px] border border-[#CFC6B4] bg-transparent px-3 py-1.5 text-[12px] font-medium text-[#201F1D] transition-colors duration-150 hover:bg-[#DBD1C0] dark:border-[#35312A] dark:text-[#ECE9E0] dark:hover:bg-[#292621]"
-          >
-            {copiedKey === "bookmarklet"
-              ? "Copied Bookmarklet!"
-              : "Copy Bookmarklet Code"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              ref={(el) => {
+                if (el && bookmarkletCode) {
+                  el.setAttribute("href", bookmarkletCode);
+                }
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleCopy("bookmarklet", bookmarkletCode);
+              }}
+              draggable
+              className="cursor-grab rounded-[3px] bg-[#201F1D] px-3 py-1.5 text-[12px] font-medium text-[#ECE9E0] transition-colors duration-150 hover:bg-[#3B3833] dark:bg-[#DBD1C0] dark:text-[#201F1D] dark:hover:bg-[#ECE9E0]"
+            >
+              Send to JD Matcher (Drag me)
+            </a>
+            <button
+              type="button"
+              onClick={() => void handleCopy("bookmarklet", bookmarkletCode)}
+              className="rounded-[3px] border border-[#CFC6B4] bg-transparent px-3 py-1.5 text-[12px] font-medium text-[#201F1D] transition-colors duration-150 hover:bg-[#DBD1C0] dark:border-[#35312A] dark:text-[#ECE9E0] dark:hover:bg-[#292621]"
+            >
+              {copiedKey === "bookmarklet"
+                ? "Copied Bookmarklet!"
+                : "Copy Bookmarklet Code"}
+            </button>
+          </div>
         </div>
         <pre className="mt-3 overflow-x-auto rounded-[3px] border border-[#CFC6B4] bg-[#ECE9E0] p-3 font-mono text-[11px] text-[#454036] dark:border-[#35312A] dark:bg-[#151412] dark:text-[#DBD1C0]">
           {bookmarkletCode}
