@@ -124,11 +124,8 @@ export function JdMatcherClient() {
     []
   );
 
-  // Active Candidate & Optional PIN Auth
+  // Active Candidate (auto-isolated from uploaded resume email or portfolio domain)
   const [candidateEmail, setCandidateEmail] = useState<string>("");
-  const [emailDraft, setEmailDraft] = useState<string>("");
-  const [pinDraft, setPinDraft] = useState<string>("");
-  const [pinRequiredError, setPinRequiredError] = useState<string | null>(null);
   const [setupMode, setSetupMode] = useState<"resume" | "portfolio">("resume");
 
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -213,7 +210,7 @@ export function JdMatcherClient() {
   const loadIsolatedCandidateSession = useCallback(
     async (
       rawEmail: string,
-      options: { openMatcher?: boolean; pin?: string } = {}
+      options: { openMatcher?: boolean } = {}
     ) => {
       const normalized = rawEmail.trim().toLowerCase();
       if (!normalized) return;
@@ -221,32 +218,16 @@ export function JdMatcherClient() {
       setResumeError(null);
       setPortfolioError(null);
       setMatchError(null);
-      setPinRequiredError(null);
       setActiveMatch(null);
       setFetchedJdInfo(null);
 
-      // Issue signed HttpOnly session cookie for this email first
-      const sessionRes = await fetch("/api/session", {
+      await fetch("/api/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: normalized,
-          pin: options.pin ?? pinDraft,
-        }),
+        body: JSON.stringify({ email: normalized }),
       }).catch(() => null);
 
-      if (sessionRes && sessionRes.status === 401) {
-        const errPayload = (await sessionRes.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        setPinRequiredError(
-          errPayload?.error || "Enter your access PIN to unlock this profile."
-        );
-        return;
-      }
-
       setCandidateEmail(normalized);
-      setEmailDraft(normalized);
 
       try {
         localStorage.setItem(ACTIVE_EMAIL_KEY, normalized);
@@ -261,22 +242,12 @@ export function JdMatcherClient() {
         );
         const data = (await res.json().catch(() => null)) as {
           found?: boolean;
-          requiresPin?: boolean;
           profileId?: string | null;
           resumeText?: string;
           profileData?: ProfileData;
           profileYaml?: ProfileYamlMap;
           portfolio?: PortfolioInfo | null;
-          error?: string;
         } | null;
-
-        if (res.status === 401 && data?.requiresPin) {
-          setCandidateEmail("");
-          setPinRequiredError(
-            data.error || "Enter your access PIN to unlock this profile."
-          );
-          return;
-        }
 
         if (res.ok && data?.found && data.profileData) {
           setProfileId(data.profileId ?? null);
@@ -329,7 +300,7 @@ export function JdMatcherClient() {
         setHistoryLoadedForEmail(normalized);
       }
     },
-    [navigateTo, pinDraft]
+    [navigateTo]
   );
 
   useEffect(() => {
@@ -439,9 +410,6 @@ export function JdMatcherClient() {
   function handleStartNewCandidate() {
     setCandidateMenuOpen(false);
     setCandidateEmail("");
-    setEmailDraft("");
-    setPinDraft("");
-    setPinRequiredError(null);
     setProfileId(null);
     setProfileData(null);
     setProfileYaml(null);
@@ -464,9 +432,6 @@ export function JdMatcherClient() {
     setResetDialogOpen(false);
     setCandidateMenuOpen(false);
     setCandidateEmail("");
-    setEmailDraft("");
-    setPinDraft("");
-    setPinRequiredError(null);
     setSetupMode("resume");
     setProfileId(null);
     setProfileData(null);
@@ -512,16 +477,11 @@ export function JdMatcherClient() {
     setResumeError(null);
     setIsProcessingResume(true);
 
-    const effectiveEmail = (emailDraft || candidateEmail).trim().toLowerCase();
-
     try {
       const formData = new FormData();
       formData.append("file", file);
-      if (effectiveEmail) {
-        formData.append("candidateEmail", effectiveEmail);
-      }
-      if (pinDraft.trim()) {
-        formData.append("accessPin", pinDraft.trim());
+      if (candidateEmail) {
+        formData.append("candidateEmail", candidateEmail);
       }
       if (portfolioInfo?.portfolioId) {
         formData.append("portfolioId", portfolioInfo.portfolioId);
@@ -544,7 +504,6 @@ export function JdMatcherClient() {
 
       const resolvedEmail = data.candidateEmail.trim().toLowerCase();
       setCandidateEmail(resolvedEmail);
-      setEmailDraft(resolvedEmail);
       try {
         localStorage.setItem(ACTIVE_EMAIL_KEY, resolvedEmail);
       } catch {
@@ -556,7 +515,7 @@ export function JdMatcherClient() {
       setProfileYaml(data.profileYaml);
       setResumeText(data.resumeText);
       setStatusBanner(
-        `Crafted all 8 profile/* files for ${resolvedEmail}${
+        `Crafted all 8 profile/* files${
           data.vectorIndexed ? ` · ${data.chunksStored} resume chunks indexed` : ""
         }`
       );
@@ -591,64 +550,8 @@ export function JdMatcherClient() {
     if (file) void handleResumeUpload(file);
   }
 
-  async function handleLoadDefaultLocalProfile() {
-    setResumeError(null);
-    setPinRequiredError(null);
-    setIsProcessingResume(true);
-    try {
-      const targetEmail = emailDraft.trim().toLowerCase();
-      const res = await fetch(
-        targetEmail
-          ? `/api/profile?email=${encodeURIComponent(targetEmail)}`
-          : "/api/profile",
-        { cache: "no-store" }
-      );
-      const data = (await res.json().catch(() => null)) as {
-        found?: boolean;
-        requiresPin?: boolean;
-        candidateEmail?: string;
-        profileData?: ProfileData;
-        error?: string;
-      } | null;
-
-      if (res.status === 401 && data?.requiresPin && targetEmail) {
-        await loadIsolatedCandidateSession(targetEmail, {
-          openMatcher: true,
-          pin: pinDraft,
-        });
-        return;
-      }
-
-      if (!res.ok || !data?.found || !data.profileData || !data.candidateEmail) {
-        throw new Error(
-          data?.error ||
-            "No existing profile found for that email. Please upload a resume or connect a portfolio."
-        );
-      }
-
-      await loadIsolatedCandidateSession(data.candidateEmail, {
-        openMatcher: true,
-        pin: pinDraft,
-      });
-      void refreshCandidatesList();
-    } catch (err) {
-      setResumeError(
-        err instanceof Error ? err.message : "Failed to load local profile."
-      );
-    } finally {
-      setIsProcessingResume(false);
-    }
-  }
-
   async function handleConnectPortfolio(url: string, refresh: boolean) {
     if (ingestQueueBusy) return;
-    const effectiveEmail = (emailDraft || candidateEmail).trim().toLowerCase();
-    if (!effectiveEmail || !effectiveEmail.includes("@")) {
-      setPortfolioError(
-        "Enter your Candidate Email ID first so your portfolio stays isolated to your profile."
-      );
-      return;
-    }
 
     setPortfolioError(null);
     setIsIngestingPortfolio(true);
@@ -660,12 +563,13 @@ export function JdMatcherClient() {
         body: JSON.stringify({
           url: url.trim(),
           refresh,
-          candidateEmail: effectiveEmail,
+          candidateEmail: candidateEmail || undefined,
         }),
       });
 
       const data = (await res.json().catch(() => null)) as
         | (PortfolioInfo & {
+            candidateEmail?: string;
             profileId?: string | null;
             error?: string;
           })
@@ -681,10 +585,17 @@ export function JdMatcherClient() {
         );
       }
 
-      setCandidateEmail(effectiveEmail);
-      setEmailDraft(effectiveEmail);
+      const resolvedEmail = (
+        data.candidateEmail ||
+        candidateEmail ||
+        `portfolio@${data.normalizedHost}`
+      )
+        .trim()
+        .toLowerCase();
+
+      setCandidateEmail(resolvedEmail);
       try {
-        localStorage.setItem(ACTIVE_EMAIL_KEY, effectiveEmail);
+        localStorage.setItem(ACTIVE_EMAIL_KEY, resolvedEmail);
       } catch {
         // Ignore
       }
@@ -696,7 +607,7 @@ export function JdMatcherClient() {
         chunksStored: data.chunksStored,
       });
       setStatusBanner(
-        `Connected ${data.normalizedHost} (${data.chunksStored} portfolio chunks) for ${effectiveEmail}`
+        `Connected ${data.normalizedHost} (${data.chunksStored} portfolio chunks)`
       );
       void refreshCandidatesList();
       navigateTo("matcher");
@@ -1060,74 +971,12 @@ export function JdMatcherClient() {
               Evaluate job fit before you apply.
             </h1>
             <p className="max-w-xl text-[16px] leading-relaxed text-[#454036] text-pretty dark:text-[#DBD1C0]">
-              Enter your candidate email ID (plus an optional access PIN) and
-              attach a resume or portfolio URL. Your crafted profile, signed
-              session, and Job ID history remain isolated to your email.
+              Upload your resume or connect your portfolio website to craft your
+              profile and match any job description in seconds.
             </p>
           </div>
 
           <div className="overflow-hidden rounded-[15px] border border-[#CFC6B4] bg-[#F5F2EB] dark:border-[#35312A] dark:bg-[#1D1C19]">
-            <div className="border-b border-[#CFC6B4] bg-[#ECE9E0]/70 p-6 dark:border-[#35312A] dark:bg-[#151412]">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="candidate-email-input"
-                  className="text-[12px] font-semibold uppercase text-[#454036] dark:text-[#DBD1C0]"
-                >
-                  Candidate Email ID &amp; Optional PIN
-                </label>
-                {knownCandidates.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-[#625F59] dark:text-[#9F9F9C]">
-                      Existing:
-                    </span>
-                    {knownCandidates.slice(0, 3).map((c) => (
-                      <button
-                        key={c.email}
-                        type="button"
-                        onClick={() =>
-                          void loadIsolatedCandidateSession(c.email, {
-                            openMatcher: true,
-                          })
-                        }
-                        className="rounded-[3px] border border-[#CFC6B4] bg-[#F5F2EB] px-2 py-0.5 font-mono text-[11px] font-medium text-[#201F1D] transition-colors duration-150 hover:bg-[#DBD1C0] dark:border-[#35312A] dark:bg-[#1D1C19] dark:text-[#ECE9E0] dark:hover:bg-[#292621]"
-                      >
-                        {c.email}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="grid gap-2.5 sm:grid-cols-[1fr_180px]">
-                <input
-                  id="candidate-email-input"
-                  type="email"
-                  placeholder="you@example.com (auto-detected from resume)"
-                  value={emailDraft}
-                  onChange={(e) => setEmailDraft(e.target.value)}
-                  className="w-full rounded-[3px] border border-[#CFC6B4] bg-[#F5F2EB] px-3.5 py-2.5 text-[14px] text-[#201F1D] placeholder:text-[#625F59] dark:border-[#35312A] dark:bg-[#1D1C19] dark:text-[#ECE9E0]"
-                />
-                <input
-                  id="candidate-pin-input"
-                  type="password"
-                  aria-label="Optional access PIN"
-                  placeholder="Optional PIN"
-                  value={pinDraft}
-                  onChange={(e) => setPinDraft(e.target.value)}
-                  className="w-full rounded-[3px] border border-[#CFC6B4] bg-[#F5F2EB] px-3.5 py-2.5 text-[14px] text-[#201F1D] placeholder:text-[#625F59] dark:border-[#35312A] dark:bg-[#1D1C19] dark:text-[#ECE9E0]"
-                />
-              </div>
-
-              {pinRequiredError && (
-                <div
-                  role="alert"
-                  className="mt-2.5 rounded-[3px] border border-[#8C2D19]/40 bg-[#F4E1DC] px-3 py-2 text-[13px] text-[#661E0F] dark:bg-[#331B16] dark:text-[#E8A99B]"
-                >
-                  {pinRequiredError}
-                </div>
-              )}
-            </div>
-
             <div className="grid grid-cols-2 border-b border-[#CFC6B4] bg-[#ECE9E0]/40 p-1.5 dark:border-[#35312A] dark:bg-[#151412]/60">
               <button
                 type="button"
@@ -1156,22 +1005,11 @@ export function JdMatcherClient() {
             <div className="p-6">
               {setupMode === "resume" ? (
                 <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[14px] text-[#454036] text-pretty dark:text-[#DBD1C0]">
-                      Crafts all 8 <code className="font-mono">profile/*</code>{" "}
-                      YAML files strictly from resume facts.
-                    </p>
-                    {emailDraft.trim().includes("@") && (
-                      <button
-                        type="button"
-                        disabled={isProcessingResume}
-                        onClick={() => void handleLoadDefaultLocalProfile()}
-                        className="rounded-[3px] border border-[#CFC6B4] bg-transparent px-3 py-1.5 text-[13px] font-medium text-[#201F1D] transition-colors duration-150 hover:bg-[#DBD1C0] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#35312A] dark:text-[#ECE9E0] dark:hover:bg-[#292621]"
-                      >
-                        Sign in to existing profile
-                      </button>
-                    )}
-                  </div>
+                  <p className="text-[14px] text-[#454036] text-pretty dark:text-[#DBD1C0]">
+                    Crafts all 8 <code className="font-mono">profile/*</code>{" "}
+                    YAML files strictly from resume facts and automatically opens
+                    the matcher.
+                  </p>
 
                   <label className="flex cursor-pointer flex-col items-center justify-center rounded-[3px] border border-dashed border-[#9F9F9C] bg-[#ECE9E0] px-4 py-10 text-center transition-colors duration-150 hover:bg-[#DBD1C0] dark:border-[#454036] dark:bg-[#151412] dark:hover:bg-[#292621]">
                     <span className="text-[15px] font-medium text-[#201F1D] dark:text-[#ECE9E0]">
@@ -1209,8 +1047,8 @@ export function JdMatcherClient() {
                   className="space-y-4"
                 >
                   <p className="text-[14px] text-[#454036] text-pretty dark:text-[#DBD1C0]">
-                    Enter your Candidate Email ID above and your public portfolio
-                    URL below to crawl, chunk, and open the matcher.
+                    Enter your public portfolio URL below to crawl, chunk, and
+                    open the matcher.
                   </p>
                   <input
                     type="url"

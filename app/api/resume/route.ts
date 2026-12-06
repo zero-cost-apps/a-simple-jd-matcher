@@ -1,8 +1,9 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import {
   buildSessionCookieConfig,
   createSessionToken,
-  hashPin,
+  getAuthenticatedCandidateEmail,
 } from "@/lib/auth/session";
 import { craftProfileFromResume } from "@/lib/profile/craft-profile";
 import { parseResumeBuffer } from "@/lib/profile/parse-resume";
@@ -39,9 +40,7 @@ export async function POST(request: Request) {
   const rawEmail = formData.get("candidateEmail");
   const requestedEmail =
     typeof rawEmail === "string" ? normalizeCandidateEmail(rawEmail) : "";
-
-  const rawPin = formData.get("accessPin");
-  const accessPin = typeof rawPin === "string" ? rawPin.trim() : "";
+  const sessionEmail = await getAuthenticatedCandidateEmail();
 
   const rawPortfolioId = formData.get("portfolioId");
   const portfolioId =
@@ -89,22 +88,17 @@ export async function POST(request: Request) {
       portfolioContext
     );
 
+    const extractedEmail = normalizeCandidateEmail(
+      profileData.personal.email || ""
+    );
     const candidateEmail =
+      extractedEmail ||
       requestedEmail ||
-      normalizeCandidateEmail(profileData.personal.email || "");
+      sessionEmail ||
+      `candidate-${crypto.randomUUID().slice(0, 8)}@workspace.local`;
 
-    if (!candidateEmail || !candidateEmail.includes("@")) {
-      return NextResponse.json(
-        {
-          error:
-            "Please enter a valid Candidate Email ID to isolate and save this profile.",
-        },
-        { status: 400 }
-      );
-    }
-
-    if (!profileData.personal.email) {
-      profileData.personal.email = candidateEmail;
+    if (!profileData.personal.email && extractedEmail) {
+      profileData.personal.email = extractedEmail;
     }
 
     const profileYaml = serializeProfileToYamlMap(profileData);
@@ -119,7 +113,6 @@ export async function POST(request: Request) {
 
     const ingestResult = await ingestResumeAndProfile({
       candidateEmail,
-      accessPinHash: accessPin ? hashPin(accessPin) : undefined,
       filename: fileEntry.name,
       resumeText: parsed.text,
       profileData,

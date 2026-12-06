@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   buildSessionCookieConfig,
   createSessionToken,
+  getAuthenticatedCandidateEmail,
 } from "@/lib/auth/session";
 import { normalizeCandidateEmail } from "@/lib/profile/yaml-io";
 import {
@@ -74,7 +75,8 @@ export async function POST(request: Request) {
       ? (body as { candidateEmail?: unknown }).candidateEmail
       : undefined;
 
-  const candidateEmail =
+  const sessionEmail = await getAuthenticatedCandidateEmail();
+  const requestedEmail =
     typeof rawEmail === "string" ? normalizeCandidateEmail(rawEmail) : "";
 
   if (typeof rawUrl !== "string" || !rawUrl.trim()) {
@@ -95,22 +97,21 @@ export async function POST(request: Request) {
 
   try {
     const summary = await ingestPortfolio(targetUrl, { refresh });
-    let linkedProfileId: string | null = null;
-    if (candidateEmail) {
-      linkedProfileId = await linkPortfolioToCandidateEmail(
-        candidateEmail,
-        summary.portfolioId
-      );
-    }
+    const candidateEmail =
+      requestedEmail ||
+      sessionEmail ||
+      `portfolio@${summary.normalizedHost}`;
+    const linkedProfileId = await linkPortfolioToCandidateEmail(
+      candidateEmail,
+      summary.portfolioId
+    );
     const response = NextResponse.json(
       { ...summary, candidateEmail, profileId: linkedProfileId },
       { status: 200 }
     );
-    if (candidateEmail && candidateEmail.includes("@")) {
-      response.cookies.set(
-        buildSessionCookieConfig(createSessionToken(candidateEmail))
-      );
-    }
+    response.cookies.set(
+      buildSessionCookieConfig(createSessionToken(candidateEmail))
+    );
     return response;
   } catch (err) {
     const message =
