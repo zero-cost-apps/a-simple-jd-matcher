@@ -1,0 +1,16 @@
+# Your personal details, used to craft your isolated candidate profile.
+# Facts only: leave any field empty rather than guessing.
+
+full_name: ""
+email: ""
+phone: ""
+city: ""
+country: ""
+
+languages: []
+
+links:
+  linkedin: ""
+  github: ""
+  portfolio: ""
+  other: []

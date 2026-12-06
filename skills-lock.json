@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "anthropic-ui-skills": {
+      "commit": "c947b2274c41d4f855f5115f679e1000c84518b0",
+      "computedHash": "c546b1ed906dd69df33a33ee8940a14580a5c5c93bd23e7f2b4f014c5d6989ea",
+      "skillPath": "skills/anthropic/SKILL.md",
+      "source": "ihlamury/design-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

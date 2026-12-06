@@ -1,0 +1,34 @@
+# Your job preferences. Hard filters are applied BEFORE skill scoring.
+# Fields not stated in the resume are left empty.
+
+target:
+  roles: []
+  exclude_title_keywords:
+    - intern
+    - internship
+    - unpaid
+  seniority: []
+  years_experience:
+    min: null
+    max: null
+  job_types: []
+
+locations:
+  countries: []
+  cities: []
+  remote: ""
+  open_to_relocation: null
+
+compensation:
+  salary_floor: null
+  currency: ""
+  period: "year"
+
+work_authorization: []
+
+availability:
+  notice_period_days: null
+
+blacklist:
+  companies: []
+  description_keywords: []

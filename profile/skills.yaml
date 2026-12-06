@@ -1,0 +1,5 @@
+# Skills the matcher compares against each job description.
+# level: beginner | intermediate | advanced | expert (empty if unstated)
+# tier:  core | secondary (empty if unstated)
+
+skills: []
